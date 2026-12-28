@@ -9,6 +9,7 @@ import json
 import plotly
 import plotly.graph_objs as go
 import os
+import uuid
 
 app = Flask(__name__)
 app.secret_key = 'your_secret_key_change_this_in_production'  # Change this to a secure key
@@ -27,6 +28,12 @@ CATS = ('Simba', 'Nala')
 ASK_ABOVE = 0.10  # a weight further than this from the cat's last one is asked about before it is saved
 
 # --- Logic Functions ---
+def open_db():
+    conn = sqlite3.connect(DB_NAME)
+    # One row per weight saved from the page: Undo removes that weight and never another one
+    conn.execute("CREATE TABLE IF NOT EXISTS entry_tokens (token TEXT PRIMARY KEY, weight_id INTEGER)")
+    return conn
+
 def parse_weight(text):
     """'4.5' and '4,5' are both 4.5, whatever the phone's language. None if it is not a weight (0, negative, words)."""
     text = (text or '').strip().replace(',', '.')
@@ -63,6 +70,22 @@ def calculate_age_months(current_date, birth_date):
     days_in_month = (end_of_month - start_of_month).days
     fraction = rd.days / days_in_month if days_in_month > 0 else 0
     return full_months + fraction
+
+def saved_line(conn, token):
+    """'Nala 4.6 kg, 20 g less than on 26 Dec 2026' for a weight just saved; None once it is gone."""
+    row = conn.execute("SELECT id, cat_name, date_str, weight FROM weights "
+                       "WHERE id = (SELECT weight_id FROM entry_tokens WHERE token = ?)", (token,)).fetchone()
+    if not row:
+        return None
+    before = conn.execute("SELECT weight, date_str FROM weights WHERE cat_name = ? AND date_str <= ? AND id != ? "
+                          "ORDER BY date_str DESC, id DESC LIMIT 1", (row[1], row[2], row[0])).fetchone()
+    text = f"{row[1]} {kg_text(row[3])}"
+    if before:
+        grams = round((row[3] - before[0]) * 1000)
+        size = f"{abs(grams)} g" if abs(grams) < 1000 else kg_text(abs(grams) / 1000)
+        text += f", {size} {'more' if grams > 0 else 'less'} than" if grams else ", the same as"
+        text += f" on {day_text(before[1])}"
+    return text
 
 # Reference Data
 MALE_REF = [
@@ -184,7 +207,9 @@ def index():
     today = datetime.today()
     start_date = today - timedelta(days=duration_months * 30)  # Approximate: 1 month = 30 days
     
-    conn = sqlite3.connect(DB_NAME)
+    conn = open_db()
+    # Weights saved a moment ago, each with its Undo
+    saved = [(token, line) for token in request.args.getlist('saved') if (line := saved_line(conn, token))]
     try:
         df = pd.read_sql_query("SELECT * FROM weights ORDER BY date_str DESC", conn)
         # Only for the question asked before saving: the cat's last weight and its day
@@ -225,6 +250,8 @@ def index():
                            today=today_str,
                            username=session['user'],
                            cats=CATS,
+                           saved=saved,
+                           removed=request.args.get('removed'),
                            last=last,
                            ask_above=ASK_ABOVE,
                            duration=duration_months)
@@ -254,27 +281,50 @@ def add_entry():
     except ValueError:
         return not_saved(400, refused='That date or time cannot be read.')
 
-    conn = sqlite3.connect(DB_NAME)
+    token = request.form.get('token') or uuid.uuid4().hex
+    conn = open_db()
     try:
         ask = question(cat, weight, last_weight(conn, cat, date_str))
         if ask and not request.form.get('confirmed'):
             return not_saved(409, question=ask)
-        conn.execute("INSERT INTO weights (cat_name, date_str, weight) VALUES (?, ?, ?)", (cat, date_str, weight))
-        conn.commit()
+        with conn:
+            row = conn.execute("INSERT INTO weights (cat_name, date_str, weight) VALUES (?, ?, ?)", (cat, date_str, weight))
+            conn.execute("INSERT INTO entry_tokens VALUES (?, ?)", (token, row.lastrowid))
     finally:
         conn.close()
-    return jsonify(saved=True) if from_script else redirect(url_for('index'))
+    return jsonify(saved=token) if from_script else redirect(url_for('index', saved=token))
+
+@app.route('/undo', methods=['POST'])
+def undo_entry():
+    if 'user' not in session:
+        return redirect(url_for('login'))
+    token = request.form.get('token')
+    conn = open_db()
+    try:
+        row = conn.execute("SELECT id, cat_name, weight FROM weights WHERE id = "
+                           "(SELECT weight_id FROM entry_tokens WHERE token = ?)", (token,)).fetchone()
+        if row:
+            remove_weight(conn, row[0])
+    finally:
+        conn.close()
+    return redirect(url_for('index', removed=f"{row[1]} {kg_text(row[2])}" if row else None))
+
+def remove_weight(conn, weight_id):
+    with conn:
+        conn.execute("DELETE FROM weights WHERE id = ?", (weight_id,))
+        # The number can be given to a later weight, so the token lets go of it
+        conn.execute("UPDATE entry_tokens SET weight_id = NULL WHERE weight_id = ?", (weight_id,))
 
 @app.route('/delete/<int:entry_id>', methods=['POST'])
 def delete_entry(entry_id):
     if 'user' not in session:
         return redirect(url_for('login'))
     
-    conn = sqlite3.connect(DB_NAME)
-    c = conn.cursor()
-    c.execute("DELETE FROM weights WHERE id = ?", (entry_id,))
-    conn.commit()
-    conn.close()
+    conn = open_db()
+    try:
+        remove_weight(conn, entry_id)
+    finally:
+        conn.close()
     return redirect(url_for('index'))
 
 if __name__ == '__main__':

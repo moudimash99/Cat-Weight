@@ -55,6 +55,7 @@ def open_page(browser, url, device, **more):
     context.route('https://cdn.plot.ly/**',
                   lambda route: route.fulfill(body=get_plotlyjs(), content_type='application/javascript'))
     page = context.new_page()
+    page.set_default_timeout(5000)
     page.goto(url + '/login')
     page.fill('#username', 'u')
     page.fill('#password', 'p')
@@ -80,8 +81,7 @@ def type_weight(page, text):
 
 
 def tap_save(page, cat='Simba'):
-    page.select_option('[name=cat_name]', cat)
-    page.tap('button:has-text("Add Entry")')
+    page.tap(f'button:has-text("Save {cat}")')
 
 
 def test_comma_typed_on_an_english_phone(page, db):
@@ -113,3 +113,39 @@ def test_zero_and_negative_are_refused(page, db, typed):
     tap_save(page)
     page.wait_for_selector('#note:has-text("above 0")')
     assert new_rows(db) == []
+
+
+def test_each_cat_has_its_button_and_a_saved_message(page, db):
+    for cat, kg in (('Nala', '4.62'), ('Simba', '6.2')):
+        type_weight(page, kg)
+        with page.expect_navigation():
+            tap_save(page, cat)
+        assert f'Saved: {cat} {kg} kg' in page.inner_text('.saved')
+    assert new_rows(db) == [('Nala', 4.62), ('Simba', 6.2)]
+    page.reload()
+    assert page.locator('.saved').count() == 0
+
+
+def test_undo(page, db):
+    type_weight(page, '4.6')
+    with page.expect_navigation():
+        tap_save(page, 'Simba')  # Nala's weight under the wrong cat, confirmed too quickly
+        page.tap('#ask-yes')
+    with page.expect_navigation():
+        page.tap('.saved button')
+    assert 'Removed: Simba 4.6 kg' in page.inner_text('body')
+    assert new_rows(db) == []
+
+
+def test_enter_does_not_pick_a_cat(page, db):
+    type_weight(page, '6.2')
+    page.keyboard.press('Enter')
+    page.wait_for_timeout(500)
+    assert new_rows(db) == [] and page.input_value('[name=weight]') == '6.2'
+
+
+def test_field_and_both_buttons_are_in_view_without_scrolling(page):
+    height = page.viewport_size['height']
+    for what in ('[name=weight]', 'button:has-text("Save Simba")', 'button:has-text("Save Nala")'):
+        box = page.locator(what).bounding_box()
+        assert box['y'] + box['height'] <= height and box['height'] >= 41, (what, box)

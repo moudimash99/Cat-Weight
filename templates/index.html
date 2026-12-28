@@ -20,14 +20,25 @@
         
         <div class="card">
             <h3>Add New Measurement</h3>
+            {% for token, line in saved %}
+                <form action="/undo" method="POST" class="note saved" role="status">
+                    <span>Saved: {{ line }}</span>
+                    <input type="hidden" name="token" value="{{ token }}">
+                    <button type="submit">Undo</button>
+                </form>
+            {% endfor %}
+            {% if removed %}<p class="note" role="status">Removed: {{ removed }}</p>{% endif %}
             <p id="note" class="note" role="status" hidden></p>
             <form action="/add" method="POST" class="entry-form" id="weigh-form">
-                <select name="cat_name" required>
-                    <option value="Simba">Simba</option>
-                    <option value="Nala">Nala</option>
-                </select>
+                {# The Enter key presses the first button: this one, which does nothing, so it never picks a cat #}
+                <button type="submit" disabled hidden></button>
                 {# not type=number: with an English phone it drops the comma, and 4,5 becomes 45 #}
-                <input type="text" inputmode="decimal" name="weight" placeholder="Weight (kg)" autocomplete="off" required>
+                <input type="text" inputmode="decimal" name="weight" placeholder="Weight (kg)" autocomplete="off" enterkeyhint="done" required>
+                <div class="save-row">
+                    {% for cat in cats %}
+                        <button type="submit" name="cat_name" value="{{ cat }}">Save {{ cat }}</button>
+                    {% endfor %}
+                </div>
                 <input type="date" name="date" value="{{ today }}" required>
                 
                 <div style="display: flex; align-items: center; gap: 5px;">
@@ -35,7 +46,6 @@
                     <label for="time-toggle" style="font-size: 14px; user-select: none;">Set Time?</label>
                 </div>
                 <input type="time" name="time" id="time-input" style="display: none;">
-                <button type="submit">Add Entry</button>
             </form>
             <div id="ask" class="ask" role="alertdialog" aria-labelledby="ask-text" hidden>
                 <p id="ask-text"></p>

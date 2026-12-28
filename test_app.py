@@ -82,3 +82,29 @@ def test_unknown_cat_and_bad_date_are_refused(web, db):
 
 def test_signed_out(db):
     assert add(site.app.test_client(), '6.2').status_code == 401
+
+
+def test_saved_message_names_cat_weight_and_change(web, db):
+    token = add(web, '4.58', cat='Nala').json['saved']
+    assert 'Saved: Nala 4.58 kg, 20 g less than on 20 Dec 2026' in web.get(f'/?saved={token}').text
+    assert 'Saved:' not in web.get('/').text
+
+
+def test_undo_removes_that_weight_only(web, db):
+    token = add(web, '6.1').json['saved']
+    add(web, '6.15', time='09:05')
+    assert 'Removed: Simba 6.1 kg' in web.post('/undo', data={'token': token}, follow_redirects=True).text
+    assert weights(db) == [6.15]
+
+
+def test_an_old_undo_does_not_remove_a_newer_weight(web, db):
+    token = add(web, '6.1').json['saved']
+    web.post('/delete/3')  # the same weight, removed in the history: its number is free again
+    add(web, '6.15')
+    web.post('/undo', data={'token': token})
+    assert weights(db) == [6.15]
+
+
+def test_a_plain_form_post_still_works(web, db):
+    r = web.post('/add', data=dict(cat_name='Nala', weight='4,5', date='2026-12-28'), follow_redirects=True)
+    assert 'Saved: Nala 4.5 kg' in r.text

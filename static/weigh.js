@@ -39,7 +39,7 @@ async function send(entry) {  // {saved}, {question}, {refused} or {signed_out}
     return reply.json();
 }
 
-async function save(entry) {  // true once it is saved
+async function save(entry) {  // the saved weight's token, or false
     const text = question(entry.cat_name, entry.weight);
     if (text) {
         if (!await ask(text)) return false;
@@ -52,19 +52,25 @@ async function save(entry) {  // true once it is saved
     }
     if (answer.signed_out) location.assign('/login');
     if (answer.refused) say(answer.refused);
-    return Boolean(answer.saved);
+    return answer.saved || false;
 }
 
 $('weigh-form').addEventListener('submit', async event => {
     event.preventDefault();
-    const form = event.target, entry = Object.fromEntries(new FormData(form));
+    const form = event.target, entry = Object.fromEntries(new FormData(form, event.submitter));
     entry.weight = parseWeight(entry.weight);
     if (entry.weight === null) return say('Type a weight in kg, above 0, like 4.5 or 4,5.');
     say('');
     try {
-        if (await save(entry)) location.assign('/');
+        const token = await save(entry);
+        if (token) location.assign('/?saved=' + token);
         else form.weight.focus();
     } catch (error) {
         say('Not saved: no answer from the site. The number is still here, try again.');
     }
 });
+// Enter closes the keyboard, so the two Save buttons are in view
+$('weigh-form').weight.addEventListener('keydown', event => { if (event.key === 'Enter') event.target.blur(); });
+
+// "Saved" and "Removed" are shown once: opening the page again later starts clean
+if (/[?&](saved|removed)=/.test(location.search)) history.replaceState(null, '', '/');
