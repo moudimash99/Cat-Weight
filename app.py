@@ -1,4 +1,5 @@
-from flask import Flask, render_template, request, redirect, url_for, session
+from flask import Flask, jsonify, render_template, request, redirect, url_for, session
+import re
 import sqlite3
 import pandas as pd
 import numpy as np
@@ -22,7 +23,37 @@ USERS = {
     'moudimash99': 'mashaka99'
 }
 
+CATS = ('Simba', 'Nala')
+ASK_ABOVE = 0.10  # a weight further than this from the cat's last one is asked about before it is saved
+
 # --- Logic Functions ---
+def parse_weight(text):
+    """'4.5' and '4,5' are both 4.5, whatever the phone's language. None if it is not a weight (0, negative, words)."""
+    text = (text or '').strip().replace(',', '.')
+    if not re.fullmatch(r'[0-9]+\.?[0-9]*|\.[0-9]+', text):
+        return None
+    return round(float(text), 3) or None
+
+def kg_text(kg):
+    return f"{kg:.3f}".rstrip('0').rstrip('.') + ' kg'
+
+def day_text(date_str):
+    day = datetime.strptime(date_str[:10], '%Y-%m-%d')
+    return f"{day.day} {day:%b %Y}"
+
+def last_weight(conn, cat, date_str='9999'):
+    """(kg, date) of the cat's weigh-in before this moment, or the first one after it; None if there is none."""
+    return conn.execute("SELECT weight, date_str FROM weights WHERE cat_name = ? AND date_str <= ? "
+                        "ORDER BY date_str DESC LIMIT 1", (cat, date_str)).fetchone() \
+        or conn.execute("SELECT weight, date_str FROM weights WHERE cat_name = ? ORDER BY date_str LIMIT 1",
+                        (cat,)).fetchone()
+
+def question(cat, kg, last):
+    """What to ask before saving, or None when the weight is close to the last one. weigh.js asks the same."""
+    if not last or (last[0] > 0 and abs(kg / last[0] - 1) <= ASK_ABOVE + 1e-9):
+        return None
+    return f"Really {kg_text(kg)}? {cat} was {kg_text(last[0])} on {day_text(last[1])}."
+
 def calculate_age_months(current_date, birth_date):
     if current_date < birth_date: return 0.0
     rd = relativedelta(current_date, birth_date)
@@ -156,8 +187,11 @@ def index():
     conn = sqlite3.connect(DB_NAME)
     try:
         df = pd.read_sql_query("SELECT * FROM weights ORDER BY date_str DESC", conn)
+        # Only for the question asked before saving: the cat's last weight and its day
+        last = {cat: (row[0], day_text(row[1])) for cat in CATS if (row := last_weight(conn, cat))}
     except:
         df = pd.DataFrame()
+        last = {}
     finally:
         conn.close()
     
@@ -190,32 +224,46 @@ def index():
                            table_data=table_data,
                            today=today_str,
                            username=session['user'],
+                           cats=CATS,
+                           last=last,
+                           ask_above=ASK_ABOVE,
                            duration=duration_months)
 
 @app.route('/add', methods=['POST'])
 def add_entry():
+    # The page's script asks for JSON; a plain form post gets a page or a line of text
+    from_script = request.accept_mimetypes.best == 'application/json'
     if 'user' not in session:
-        return redirect(url_for('login'))
-    
+        return (jsonify(signed_out=True), 401) if from_script else redirect(url_for('login'))
+
+    def not_saved(status, **why):
+        return (jsonify(why), status) if from_script else ('Not saved. ' + ' '.join(why.values()), status)
+
     cat = request.form.get('cat_name')
-    weight = request.form.get('weight')
-    date = request.form.get('date')
-    time = request.form.get('time') # Get the time input
-    
+    if cat not in CATS:
+        return not_saved(400, refused='Choose a cat.')
+    weight = parse_weight(request.form.get('weight'))
+    if weight is None:
+        return not_saved(400, refused='Type a weight in kg, above 0, like 4.5 or 4,5.')
+
     # Logic: If time is provided by user, use it. Otherwise default to current time
-    if time:
-        date_str = f"{date} {time}"
-    else:
-        current_time = datetime.now().strftime('%H:%M')
-        date_str = f"{date} {current_time}"
-    
+    time = request.form.get('time') or datetime.now().strftime('%H:%M')
+    date_str = f"{request.form.get('date')} {time}"
+    try:
+        date_str = datetime.strptime(date_str, '%Y-%m-%d %H:%M').strftime('%Y-%m-%d %H:%M')
+    except ValueError:
+        return not_saved(400, refused='That date or time cannot be read.')
+
     conn = sqlite3.connect(DB_NAME)
-    c = conn.cursor()
-    c.execute("INSERT INTO weights (cat_name, date_str, weight) VALUES (?, ?, ?)", 
-              (cat, date_str, float(weight)))
-    conn.commit()
-    conn.close()
-    return redirect(url_for('index'))
+    try:
+        ask = question(cat, weight, last_weight(conn, cat, date_str))
+        if ask and not request.form.get('confirmed'):
+            return not_saved(409, question=ask)
+        conn.execute("INSERT INTO weights (cat_name, date_str, weight) VALUES (?, ?, ?)", (cat, date_str, weight))
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify(saved=True) if from_script else redirect(url_for('index'))
 
 @app.route('/delete/<int:entry_id>', methods=['POST'])
 def delete_entry(entry_id):

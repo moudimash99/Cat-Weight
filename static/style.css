@@ -81,3 +81,15 @@ img {
     min-width: 300px;
     height: 500px; /* Plotly needs a defined height */
 }
+
+.note, .ask {
+    border-radius: 4px;
+    padding: 12px;
+    margin: 0 0 12px;
+    background: #fff3cd;
+}
+.ask { margin: 12px 0 0; }
+.ask p { margin: 0 0 12px; font-size: 18px; font-weight: 600; }
+.ask button { min-height: 48px; }
+#ask-no { background-color: #6c757d; }
+button:disabled { opacity: 0.5; }

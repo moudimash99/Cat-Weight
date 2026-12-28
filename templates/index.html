@@ -20,12 +20,14 @@
         
         <div class="card">
             <h3>Add New Measurement</h3>
-            <form action="/add" method="POST" class="entry-form">
+            <p id="note" class="note" role="status" hidden></p>
+            <form action="/add" method="POST" class="entry-form" id="weigh-form">
                 <select name="cat_name" required>
                     <option value="Simba">Simba</option>
                     <option value="Nala">Nala</option>
                 </select>
-                <input type="number" step="0.001" name="weight" placeholder="Weight (kg)" required>
+                {# not type=number: with an English phone it drops the comma, and 4,5 becomes 45 #}
+                <input type="text" inputmode="decimal" name="weight" placeholder="Weight (kg)" autocomplete="off" required>
                 <input type="date" name="date" value="{{ today }}" required>
                 
                 <div style="display: flex; align-items: center; gap: 5px;">
@@ -35,6 +37,11 @@
                 <input type="time" name="time" id="time-input" style="display: none;">
                 <button type="submit">Add Entry</button>
             </form>
+            <div id="ask" class="ask" role="alertdialog" aria-labelledby="ask-text" hidden>
+                <p id="ask-text"></p>
+                <button type="button" id="ask-no">No, change it</button>
+                <button type="button" id="ask-yes">Yes, save</button>
+            </div>
         </div>
 
         <div class="card">
@@ -135,6 +142,8 @@
 </div>
     </div>
 
+    <script>const LAST = {{ last | tojson }}, ASK_ABOVE = {{ ask_above }};</script>
+    <script src="{{ url_for('static', filename='weigh.js') }}"></script>
     <script>
         const timeToggle = document.getElementById('time-toggle');
         const timeInput = document.getElementById('time-input');

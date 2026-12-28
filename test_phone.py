@@ -1,0 +1,115 @@
+"""The page in a real browser, at two phone sizes. Skipped without playwright (pip install playwright)."""
+import sqlite3
+import threading
+from datetime import datetime, timedelta
+
+import pytest
+
+import app as site
+
+sync_api = pytest.importorskip('playwright.sync_api')
+from werkzeug.serving import make_server
+
+PHONES = ['Pixel 7', 'iPhone SE']
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    path = tmp_path / 'cat_data.db'
+    conn = sqlite3.connect(path)
+    conn.execute('CREATE TABLE weights (id INTEGER PRIMARY KEY, cat_name TEXT, date_str TEXT, weight REAL)')
+    now = datetime.now()
+    for days in range(40, 0, -1):
+        when = (now - timedelta(days=days)).strftime('%Y-%m-%d 09:00')
+        conn.executemany('INSERT INTO weights (cat_name, date_str, weight) VALUES (?, ?, ?)',
+                         [('Simba', when, 6.2), ('Nala', when, 4.6)])
+    conn.commit()
+    monkeypatch.setattr(site, 'DB_NAME', str(path))
+    monkeypatch.setattr(site, 'USERS', {'u': 'p'})
+    yield conn
+    conn.close()
+
+
+@pytest.fixture
+def url(db):
+    server = make_server('127.0.0.1', 0, site.app, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f'http://127.0.0.1:{server.port}'
+    server.shutdown()
+
+
+@pytest.fixture(scope='session')
+def browser():
+    with sync_api.sync_playwright() as p:
+        b = p.chromium.launch()
+        b.devices = p.devices
+        yield b
+        b.close()
+
+
+def open_page(browser, url, device, **more):
+    settings = {k: v for k, v in browser.devices[device].items() if k != 'default_browser_type'}
+    context = browser.new_context(**settings, **more)
+    # The chart library comes from the installed plotly instead of the internet
+    from plotly.offline import get_plotlyjs
+    context.route('https://cdn.plot.ly/**',
+                  lambda route: route.fulfill(body=get_plotlyjs(), content_type='application/javascript'))
+    page = context.new_page()
+    page.goto(url + '/login')
+    page.fill('#username', 'u')
+    page.fill('#password', 'p')
+    page.click('.login-btn')
+    page.wait_for_url(url + '/')
+    return page
+
+
+@pytest.fixture(params=PHONES)
+def page(request, browser, url):
+    page = open_page(browser, url, request.param)
+    yield page
+    page.context.close()
+
+
+def new_rows(db):
+    return db.execute('SELECT cat_name, weight FROM weights WHERE id > 80 ORDER BY id').fetchall()
+
+
+def type_weight(page, text):
+    page.tap('[name=weight]')
+    page.keyboard.type(text)
+
+
+def tap_save(page, cat='Simba'):
+    page.select_option('[name=cat_name]', cat)
+    page.tap('button:has-text("Add Entry")')
+
+
+def test_comma_typed_on_an_english_phone(page, db):
+    type_weight(page, '6,1')
+    with page.expect_navigation():
+        tap_save(page)
+    assert new_rows(db) == [('Simba', 6.1)]
+
+
+def test_45_is_asked_about_and_can_be_corrected(page, db):
+    type_weight(page, '45')
+    tap_save(page)
+    assert 'Really 45 kg? Simba was 6.2 kg on ' in page.inner_text('#ask-text')
+    page.tap('#ask-no')
+    assert new_rows(db) == [] and page.input_value('[name=weight]') == '45'
+
+
+def test_a_real_change_takes_one_more_tap(page, db):
+    type_weight(page, '5.4')
+    tap_save(page)
+    with page.expect_navigation():
+        page.tap('#ask-yes')
+    assert new_rows(db) == [('Simba', 5.4)]
+
+
+@pytest.mark.parametrize('typed', ['0', '-4.5'])
+def test_zero_and_negative_are_refused(page, db, typed):
+    type_weight(page, typed)
+    tap_save(page)
+    page.wait_for_selector('#note:has-text("above 0")')
+    assert new_rows(db) == []

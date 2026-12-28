@@ -1,0 +1,70 @@
+// Saves a weight from the page: checks it, asks about an unlikely one, then sends it.
+const $ = id => document.getElementById(id);
+
+function parseWeight(text) {  // "4,5" and "4.5" are both 4.5, whatever the phone's language; null if not a weight
+    text = text.trim().replace(',', '.');
+    const kg = /^([0-9]+\.?[0-9]*|\.[0-9]+)$/.test(text) ? Math.round(parseFloat(text) * 1000) / 1000 : 0;
+    return kg > 0 ? kg : null;
+}
+
+function question(cat, kg) {  // the same question as question() in app.py, which asks again if this page is out of date
+    const last = LAST[cat];
+    if (!last || (last[0] > 0 && Math.abs(kg / last[0] - 1) <= ASK_ABOVE + 1e-9)) return null;
+    return `Really ${kg} kg? ${cat} was ${last[0]} kg on ${last[1]}.`;
+}
+
+function say(text) {
+    $('note').textContent = text;
+    $('note').hidden = !text;
+}
+
+function ask(text) {  // resolves to true for "Yes, save"
+    $('ask-text').textContent = text;
+    $('ask').hidden = false;
+    $('ask').scrollIntoView({block: 'nearest'});
+    // The second tap of a double tap must not land on "Yes"
+    $('ask-yes').disabled = true;
+    setTimeout(() => { $('ask-yes').disabled = false; }, 600);
+    return new Promise(done => {
+        const answer = yes => { $('ask').hidden = true; done(yes); };
+        $('ask-yes').onclick = () => answer(true);
+        $('ask-no').onclick = () => answer(false);
+    });
+}
+
+async function send(entry) {  // {saved}, {question}, {refused} or {signed_out}
+    const reply = await fetch('/add', {
+        method: 'POST', headers: {Accept: 'application/json'}, body: new URLSearchParams(entry),
+    });
+    return reply.json();
+}
+
+async function save(entry) {  // true once it is saved
+    const text = question(entry.cat_name, entry.weight);
+    if (text) {
+        if (!await ask(text)) return false;
+        entry.confirmed = 1;
+    }
+    let answer = await send(entry);
+    if (answer.question) {
+        if (!await ask(answer.question)) return false;
+        answer = await send({...entry, confirmed: 1});
+    }
+    if (answer.signed_out) location.assign('/login');
+    if (answer.refused) say(answer.refused);
+    return Boolean(answer.saved);
+}
+
+$('weigh-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.target, entry = Object.fromEntries(new FormData(form));
+    entry.weight = parseWeight(entry.weight);
+    if (entry.weight === null) return say('Type a weight in kg, above 0, like 4.5 or 4,5.');
+    say('');
+    try {
+        if (await save(entry)) location.assign('/');
+        else form.weight.focus();
+    } catch (error) {
+        say('Not saved: no answer from the site. The number is still here, try again.');
+    }
+});
