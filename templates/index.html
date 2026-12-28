@@ -47,6 +47,18 @@
                 </div>
                 <input type="time" name="time" id="time-input" style="display: none;">
             </form>
+            {# The fields have no name on purpose: your own weight is never sent, only the difference is #}
+            <form id="me-form" class="me-form" autocomplete="off">
+                <h4>Or step on the scale yourself, with and without a cat</h4>
+                <div class="me-row">
+                    <label>Me <input type="text" inputmode="decimal" id="me" autocomplete="off" enterkeyhint="next" placeholder="kg"></label>
+                    {% for cat in cats %}
+                        <label>Me + {{ cat }} <input type="text" inputmode="decimal" data-with="{{ cat }}" autocomplete="off" enterkeyhint="{{ 'done' if loop.last else 'next' }}" placeholder="kg"></label>
+                    {% endfor %}
+                </div>
+                <p id="me-result" class="hint">Any order; leave a cat out if you did not weigh it. Your own weight stays on this page.</p>
+                <div class="save-row"><button type="submit">Save the cats</button></div>
+            </form>
             <div id="ask" class="ask" role="alertdialog" aria-labelledby="ask-text" hidden>
                 <p id="ask-text"></p>
                 <button type="button" id="ask-no">No, change it</button>

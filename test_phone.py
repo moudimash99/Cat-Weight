@@ -182,3 +182,70 @@ def test_a_double_tap_does_not_answer_yes(page, db):
     page.touchscreen.tap(box['x'] + 20, box['y'] + 20)  # a moment later it does answer
     page.wait_for_selector('.saved')
     assert new_rows(db) == [('Simba', 45)]
+
+
+def fill_me(page, me, **cats):
+    """Types the numbers the way a thumb does: one tap, then the keyboard's Next key."""
+    page.tap('#me')
+    page.keyboard.type(me)
+    for cat in ('Simba', 'Nala'):
+        page.keyboard.press('Enter')
+        page.keyboard.type(cats.get(cat, ''))
+
+
+def test_me_with_and_without_the_cats(page, db):
+    fill_me(page, '72.4', Simba='78,7', Nala='77')
+    assert page.inner_text('#me-result') == 'Simba 6.3 kg, Nala 4.6 kg'
+    with page.expect_navigation():
+        page.tap('text=Save the cats')
+    assert new_rows(db) == [('Simba', 6.3), ('Nala', 4.6)]
+    assert page.locator('.saved').count() == 2
+
+
+def test_me_form_in_another_order_and_with_one_cat(page, db):
+    page.fill('[data-with=Nala]', '77.1')
+    page.fill('#me', '72.4')
+    with page.expect_navigation():
+        page.tap('text=Save the cats')
+    assert new_rows(db) == [('Nala', 4.7)]
+
+
+@pytest.mark.parametrize('me, simba, why', [('72.4', '', 'at least one with a cat'), ('', '78.6', 'your own weight'),
+                                            ('78.6', '72.4', 'must weigh more'), ('abc', '72.4', 'like 72.4')])
+def test_me_form_says_what_is_missing(page, db, me, simba, why):
+    fill_me(page, me, Simba=simba)
+    page.tap('text=Save the cats')
+    assert why in page.inner_text('#note')
+    assert new_rows(db) == []
+
+
+def test_no_to_one_cat_saves_nothing_and_keeps_the_numbers(page, db):
+    fill_me(page, '72.4', Simba='78.6', Nala='87')
+    page.tap('text=Save the cats')
+    assert 'Really 14.6 kg? Nala was 4.6 kg' in page.inner_text('#ask-text')
+    page.tap('#ask-no')
+    assert new_rows(db) == [] and page.input_value('#me') == '72.4'
+    page.fill('[data-with=Nala]', '77')
+    with page.expect_navigation():
+        page.tap('text=Save the cats')
+    assert new_rows(db) == [('Simba', 6.2), ('Nala', 4.6)]
+
+
+def test_my_own_weight_is_not_sent_kept_or_logged(page, db, caplog):
+    caplog.set_level('DEBUG')
+    sent, printed = [], []
+    page.on('request', lambda r: sent.append(f'{r.url} {r.post_data}'))
+    page.on('console', lambda m: printed.append(m.text))
+    fill_me(page, '71.37', Simba='77.57', Nala='75.97')
+    with page.expect_navigation():
+        page.tap('text=Save the cats')
+    page.go_back()
+    page.wait_for_selector('#me')
+    kept = page.evaluate("""async () => JSON.stringify([{...localStorage}, {...sessionStorage}, document.cookie, location.href,
+        [...document.querySelectorAll('input')].map(i => i.value), await indexedDB.databases()])""")
+    stored = '\n'.join(db.iterdump())
+    log = caplog.text
+    assert 'POST /add' in log and 'weight=6.2' in ' '.join(sent) and '6.2' in stored  # the check looks in the right places
+    for place in (' '.join(sent), ' '.join(printed), kept, stored, log):
+        for own in ('71.37', '77.57', '75.97'):
+            assert own not in place

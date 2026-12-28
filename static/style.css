@@ -108,3 +108,9 @@ img {
 .ask button { min-height: 48px; }
 #ask-no { background-color: #6c757d; }
 button:disabled { opacity: 0.5; }
+.me-form { border-top: 1px solid #eee; margin-top: 16px; }
+.me-form h4 { margin: 14px 0 10px; }
+.me-row { display: flex; gap: 10px; }
+.me-row label { flex: 1; min-width: 0; font-size: 14px; }
+.me-row input { width: 100%; box-sizing: border-box; font-size: 20px; margin-top: 4px; }
+.hint { font-size: 14px; color: #666; margin: 8px 0; }
