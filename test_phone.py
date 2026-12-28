@@ -249,3 +249,19 @@ def test_my_own_weight_is_not_sent_kept_or_logged(page, db, caplog):
     for place in (' '.join(sent), ' '.join(printed), kept, stored, log):
         for own in ('71.37', '77.57', '75.97'):
             assert own not in place
+
+
+def test_still_signed_in_after_the_browser_was_closed(page, browser, url):
+    kept = [c for c in page.context.cookies() if c['expires'] != -1]  # what a browser keeps when it is closed
+    context = browser.new_context()
+    context.add_cookies(kept)
+    assert context.request.get(url).url == url + '/'
+    context.close()
+
+
+def test_chrome_accepts_the_home_screen_icon(page):
+    cdp = page.context.new_cdp_session(page)
+    manifest = cdp.send('Page.getAppManifest')
+    assert manifest['url'].endswith('/static/manifest.json') and manifest['errors'] == []
+    problems = [e['errorId'] for e in cdp.send('Page.getInstallabilityErrors')['installabilityErrors']]
+    assert [p for p in problems if p != 'in-incognito'] == []

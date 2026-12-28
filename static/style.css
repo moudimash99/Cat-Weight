@@ -100,8 +100,12 @@ img {
 .save-row { display: flex; gap: 10px; }
 .save-row button { min-height: 52px; font-size: 18px; }
 @media (max-width: 600px) {
-    .entry-form [name=weight], .save-row { flex: 1 0 100%; box-sizing: border-box; }
-    .save-row button { flex: 1; }
+    body { padding: 10px; }
+    h1 { font-size: 20px; margin: 0; }
+    .card { padding: 14px; }
+    .card h3 { margin-top: 0; }
+    .entry-form [name=weight], .save-row { flex: 1 0 100%; min-width: 0; box-sizing: border-box; }
+    .save-row button { flex: 1; padding: 10px 4px; }
 }
 .ask { margin: 12px 0 0; }
 .ask p { margin: 0 0 12px; font-size: 18px; font-weight: 600; }

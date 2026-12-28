@@ -1,6 +1,8 @@
 """The site without a browser: what is saved, asked and refused. Uses its own empty database, never data/."""
 import sqlite3
+import struct
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 
 import pytest
 
@@ -137,3 +139,24 @@ def test_an_undone_weight_does_not_come_back_when_sent_again(web, db):
     web.post('/undo', data={'token': 'a1'})
     add(web, '6.1', token='a1')
     assert weights(db) == []
+
+
+def test_sign_in_lasts_a_year_and_is_renewed(db, monkeypatch):
+    monkeypatch.setattr(site, 'USERS', {'u': 'p'})
+    client = site.app.test_client()
+    for r in (client.post('/login', data=dict(username='u', password='p')), client.get('/')):
+        assert client.get_cookie('session').expires is not None and 'Expires=' in r.headers['Set-Cookie']
+    left = client.get_cookie('session').expires.timestamp() - datetime.now().timestamp()
+    assert left > 360 * 86400
+
+
+def test_home_screen_icon(web):
+    manifest = web.get('/static/manifest.json').get_json()
+    assert manifest['start_url'] == '/' and manifest['display'] == 'standalone'
+    for icon in manifest['icons']:
+        picture = web.get(icon['src']).data
+        size = '{}x{}'.format(*struct.unpack('>II', picture[16:24]))
+        assert picture[:4] == b'\x89PNG' and size == icon['sizes']
+    for path in ('/', '/login'):
+        page = web.get(path).text
+        assert '/static/manifest.json' in page and '/static/icon-180.png' in page

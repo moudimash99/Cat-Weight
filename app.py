@@ -13,6 +13,7 @@ import uuid
 
 app = Flask(__name__)
 app.secret_key = 'your_secret_key_change_this_in_production'  # Change this to a secure key
+app.permanent_session_lifetime = timedelta(days=365)  # counted from the last visit, so daily use never signs out
 
 # Create data directory if it doesn't exist
 DATA_DIR = os.path.join(os.path.dirname(__file__), 'data')
@@ -185,6 +186,7 @@ def login():
         
         if username in USERS and USERS[username] == password:
             session['user'] = username
+            session.permanent = True  # stay signed in after the browser is closed
             return redirect(url_for('index'))
         else:
             return render_template('login.html', error='Invalid username or password')
