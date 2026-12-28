@@ -33,6 +33,12 @@ def test_visits_stop_for_a_day():
     assert h.check_visits(bowl(72, last_visit=25), NOW)[0] == h.ALERT
 
 
+def test_one_bump_is_not_a_meal():
+    log = bowl(120, last_visit=25)
+    log[NOW - timedelta(minutes=300)] = 5.0
+    assert h.check_visits(log, NOW) == (h.ALERT, "only 1 visit(s) to the bowl in 24 h, usual 12")
+
+
 def test_silence_is_never_ok():
     assert h.check_visits({}, NOW)[0] == h.UNKNOWN
     assert h.check_visits(bowl(72, skip=7), NOW)[0] == h.UNKNOWN

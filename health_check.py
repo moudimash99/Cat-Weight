@@ -5,7 +5,8 @@
 Three answers, never mixed up: OK, ALERT (visits stopped, or weight clearly below its band) and UNKNOWN
 (nothing logged: the scale is silent or nobody weighed). UNKNOWN is alerted too; it never reads as healthy.
 Alerts are only sent with CAT_ALERTS=1 (off by default), and send() is still a stub that prints.
-Exit code: 0 all OK, 1 any ALERT or UNKNOWN.
+Exit code: 1 when there is something to alert, else 0. A cat without a connected bowl log prints as UNKNOWN every
+day but does not count as something to alert.
 """
 import argparse
 import csv
@@ -27,6 +28,8 @@ BOWL_SILENT_HOURS = 6    # no reading from the bowl scale for this long: scale s
 MIN_COVERAGE = 0.8       # share of the last 24 h the scale must have logged to say anything
 VISIT_GRAMS = 3.0        # a minute in which the bowl moves more than this is a cat at the bowl
 VISIT_GAP_MIN = 5        # active minutes closer than this are one visit
+FEW_VISITS = 0.25        # below this share of the usual counts as stopped: one bump is not a meal
+MIN_USUAL_DAYS = 3       # fully logged days needed before "usual" is used for that
 
 OK, ALERT, UNKNOWN = "OK", "ALERT", "UNKNOWN"
 
@@ -122,6 +125,8 @@ def check_visits(minutes, now):
         return UNKNOWN, f"bowl scale logged only {100 * share:.0f}% of the last 24 h ({seen} visits seen)"
     usual = [visits(minutes, now - (i + 1) * day, now - i * day) for i in range(1, 15)
              if coverage(minutes, now - (i + 1) * day, now - i * day) >= MIN_COVERAGE]
+    if len(usual) >= MIN_USUAL_DAYS and seen < FEW_VISITS * st.median(usual):
+        return ALERT, f"only {seen} visit(s) to the bowl in 24 h, usual {st.median(usual):.0f}"
     return OK, f"{seen} visits in 24 h, usual " + (f"{st.median(usual):.0f}" if usual else "not known yet")
 
 
