@@ -25,8 +25,11 @@ def lose(weighins, start, loss, over):
 
 
 def summary(found):
-    seen = [d for d in found if d is not None]
-    return f"seen in {len(seen)}/{len(found)}" + (f", median {st.median(seen):.0f} days, slowest {max(seen)}" if seen else "")
+    """The half-way day counts the losses never seen, so it is not flattered by leaving them out."""
+    seen = sum(d is not None for d in found)
+    half = st.median_high([math.inf if d is None else d for d in found])
+    return (f"seen in {seen}/{len(found)}, {sum(d is not None and d <= 7 for d in found)} within 7 days, "
+            + (f"half seen by day {half}" if half < math.inf else "half of them never seen"))
 
 
 def replay_weights(db):
@@ -65,6 +68,9 @@ def simulate(every, runs=200):
 
 def replay_bowl(path):
     m = h.read_bowl(path)
+    if not m:
+        print(f"{path}: empty, says:", h.check_visits(m, datetime.now()))
+        return
     t, last, states = min(m), max(m) + timedelta(days=1), []
     while t <= last:
         states.append(h.check_visits(m, t))

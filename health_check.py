@@ -16,11 +16,12 @@ import statistics as st
 from datetime import datetime, timedelta
 
 CATS = ("Simba", "Nala")
-BASELINE_DAYS = 28       # weigh-ins used for the cat's own trend
+BASELINE_DAYS = 28       # weigh-ins used for the cat's own trend...
+BASELINE_POINTS = 12     # ...or this many weighed days if that reaches further back (weekly weighing)
 MIN_BASELINE = 5         # weighed days needed before the trend means anything
 MIN_SCATTER = 0.025      # measured scatter around the trend: 2.4% (Nala), 2.7% (Simba)
 Z = 3.0                  # "clearly outside": 3 times the scatter of the mean being tested
-MAX_RECENT = 5           # judge the last 1 to 5 weighed days together: small losses need several
+RECENT = (1, 2, 3, 4, 5, 7, 10)  # judge the last n weighed days together: small losses need several
 WEIGH_SILENT_DAYS = 14   # no weigh-in for this long: weight unknown
 BOWL_SILENT_HOURS = 6    # no reading from the bowl scale for this long: scale silent
 MIN_COVERAGE = 0.8       # share of the last 24 h the scale must have logged to say anything
@@ -56,13 +57,12 @@ def check_weight(weighins, now):
     if age > WEIGH_SILENT_DAYS:
         return UNKNOWN, f"not weighed for {age} days, weight unknown"
     result = None
-    for n in range(1, MAX_RECENT + 1):
+    for n in RECENT:
         recent, before = seen[-n:], seen[:-n]
         if len(before) < MIN_BASELINE:
             break
         base = [p for p in before if p[0] > before[-1][0] - BASELINE_DAYS]
-        if len(base) < MIN_BASELINE:
-            break
+        base = max(base, before[-BASELINE_POINTS:], key=len)
         # Compared with the level the trend had reached, not with where it was heading: growth that
         # slows down is normal, a level that drops is not.
         level, slope, scatter = fit(base)
