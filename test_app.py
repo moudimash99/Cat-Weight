@@ -1,5 +1,6 @@
 """The site without a browser: what is saved, asked and refused. Uses its own empty database, never data/."""
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -108,3 +109,31 @@ def test_an_old_undo_does_not_remove_a_newer_weight(web, db):
 def test_a_plain_form_post_still_works(web, db):
     r = web.post('/add', data=dict(cat_name='Nala', weight='4,5', date='2026-12-28'), follow_redirects=True)
     assert 'Saved: Nala 4.5 kg' in r.text
+
+
+def test_the_same_weight_sent_twice_is_saved_once(web, db):
+    for _ in range(2):
+        r = add(web, '6.1', token='a1')
+        assert r.status_code == 200 and r.json['saved'] == 'a1'
+    assert weights(db) == [6.1]
+    add(web, '6.1', token='a2')  # weighed again, same number: a second row
+    assert weights(db) == [6.1, 6.1]
+
+
+def test_the_same_weight_sent_twice_at_once_is_saved_once(web, db):
+    def send(_):
+        client = site.app.test_client()
+        with client.session_transaction() as s:
+            s['user'] = 'someone'
+        return add(client, '6.1', token='a1').status_code
+
+    with ThreadPoolExecutor(8) as pool:
+        assert set(pool.map(send, range(8))) == {200}
+    assert weights(db) == [6.1]
+
+
+def test_an_undone_weight_does_not_come_back_when_sent_again(web, db):
+    add(web, '6.1', token='a1')
+    web.post('/undo', data={'token': 'a1'})
+    add(web, '6.1', token='a1')
+    assert weights(db) == []

@@ -30,7 +30,8 @@ ASK_ABOVE = 0.10  # a weight further than this from the cat's last one is asked 
 # --- Logic Functions ---
 def open_db():
     conn = sqlite3.connect(DB_NAME)
-    # One row per weight saved from the page: Undo removes that weight and never another one
+    # One row per weight saved from the page: Undo removes that weight and never another one,
+    # and a weight sent twice (a double tap, a lost answer) is saved once
     conn.execute("CREATE TABLE IF NOT EXISTS entry_tokens (token TEXT PRIMARY KEY, weight_id INTEGER)")
     return conn
 
@@ -282,17 +283,25 @@ def add_entry():
         return not_saved(400, refused='That date or time cannot be read.')
 
     token = request.form.get('token') or uuid.uuid4().hex
+
+    def done():
+        return jsonify(saved=token) if from_script else redirect(url_for('index', saved=token))
+
     conn = open_db()
     try:
+        if conn.execute("SELECT 1 FROM entry_tokens WHERE token = ?", (token,)).fetchone():
+            return done()
         ask = question(cat, weight, last_weight(conn, cat, date_str))
         if ask and not request.form.get('confirmed'):
             return not_saved(409, question=ask)
         with conn:
             row = conn.execute("INSERT INTO weights (cat_name, date_str, weight) VALUES (?, ?, ?)", (cat, date_str, weight))
             conn.execute("INSERT INTO entry_tokens VALUES (?, ?)", (token, row.lastrowid))
+    except sqlite3.IntegrityError:
+        pass  # the same weight arrived twice at the same moment: the other one is saved, this one is rolled back
     finally:
         conn.close()
-    return jsonify(saved=token) if from_script else redirect(url_for('index', saved=token))
+    return done()
 
 @app.route('/undo', methods=['POST'])
 def undo_entry():

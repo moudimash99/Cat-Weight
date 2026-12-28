@@ -149,3 +149,36 @@ def test_field_and_both_buttons_are_in_view_without_scrolling(page):
     for what in ('[name=weight]', 'button:has-text("Save Simba")', 'button:has-text("Save Nala")'):
         box = page.locator(what).bounding_box()
         assert box['y'] + box['height'] <= height and box['height'] >= 41, (what, box)
+
+
+def slow(page, latency):
+    cdp = page.context.new_cdp_session(page)
+    cdp.send('Network.enable')
+    cdp.send('Network.emulateNetworkConditions',
+             dict(offline=False, latency=latency, downloadThroughput=-1, uploadThroughput=-1))
+
+
+@pytest.mark.parametrize('latency', [0, 300])
+@pytest.mark.parametrize('gap', [60, 250])
+def test_a_double_tap_saves_one_row(page, db, latency, gap):
+    slow(page, latency)
+    type_weight(page, '6.2')
+    box = page.locator('button:has-text("Save Simba")').bounding_box()
+    for _ in range(2):
+        page.touchscreen.tap(box['x'] + 30, box['y'] + 20)
+        page.wait_for_timeout(gap)
+    page.wait_for_selector('.saved')
+    page.wait_for_timeout(700)
+    assert new_rows(db) == [('Simba', 6.2)]
+
+
+def test_a_double_tap_does_not_answer_yes(page, db):
+    type_weight(page, '45')
+    tap_save(page)
+    box = page.locator('#ask-yes').bounding_box()
+    page.touchscreen.tap(box['x'] + 20, box['y'] + 20)
+    page.wait_for_timeout(700)
+    assert new_rows(db) == [] and page.is_visible('#ask')
+    page.touchscreen.tap(box['x'] + 20, box['y'] + 20)  # a moment later it does answer
+    page.wait_for_selector('.saved')
+    assert new_rows(db) == [('Simba', 45)]

@@ -1,6 +1,15 @@
 // Saves a weight from the page: checks it, asks about an unlikely one, then sends it.
 const $ = id => document.getElementById(id);
 
+const newToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+let token = newToken();  // goes with one weight: the site saves it once, however often it is sent
+let busy = false;        // from the first tap until the answer, so a double tap is one tap
+
+function setBusy(on) {
+    busy = on;
+    document.querySelectorAll('.save-row button').forEach(button => { button.disabled = on; });
+}
+
 function parseWeight(text) {  // "4,5" and "4.5" are both 4.5, whatever the phone's language; null if not a weight
     text = text.trim().replace(',', '.');
     const kg = /^([0-9]+\.?[0-9]*|\.[0-9]+)$/.test(text) ? Math.round(parseFloat(text) * 1000) / 1000 : 0;
@@ -57,18 +66,29 @@ async function save(entry) {  // the saved weight's token, or false
 
 $('weigh-form').addEventListener('submit', async event => {
     event.preventDefault();
-    const form = event.target, entry = Object.fromEntries(new FormData(form, event.submitter));
+    if (busy) return;
+    const form = event.target, entry = Object.fromEntries(new FormData(form));
+    entry.cat_name = event.submitter.value;
     entry.weight = parseWeight(entry.weight);
     if (entry.weight === null) return say('Type a weight in kg, above 0, like 4.5 or 4,5.');
     say('');
+    entry.token = token;
+    setBusy(true);
     try {
-        const token = await save(entry);
-        if (token) location.assign('/?saved=' + token);
-        else form.weight.focus();
+        const saved = await save(entry);
+        if (saved) return location.assign('/?saved=' + saved);  // stays busy until the new page is there
+        setBusy(false);
+        form.weight.focus();
     } catch (error) {
+        setBusy(false);
         say('Not saved: no answer from the site. The number is still here, try again.');
     }
 });
+$('weigh-form').weight.addEventListener('input', () => { token = newToken(); });
+
+// Back to a page kept as it was when it was left: start it afresh
+addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
+
 // Enter closes the keyboard, so the two Save buttons are in view
 $('weigh-form').weight.addEventListener('keydown', event => { if (event.key === 'Enter') event.target.blur(); });
 
